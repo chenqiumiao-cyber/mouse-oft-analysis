@@ -1,0 +1,11 @@
+import tkinter as tk
+r = tk.Tk()
+r.title("TK TEST WINDOW")
+r.geometry("1120x700+160+82")
+c = tk.Canvas(r, width=1120, height=700, bg="#223344", highlightthickness=0)
+c.pack()
+c.create_text(560, 350, text="TK TEST", fill="white", font=("Arial", -60, "bold"))
+r.update()
+print("geom", r.winfo_geometry(), "screen", r.winfo_screenwidth(), r.winfo_screenheight(), flush=True)
+r.after(15000, r.destroy)
+r.mainloop()

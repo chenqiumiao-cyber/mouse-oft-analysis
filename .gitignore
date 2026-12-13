@@ -1,0 +1,45 @@
+# ---- Python 第三方库（本项目自带的便携库目录）----
+pylibs/
+
+# ---- Python 缓存与临时文件 ----
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ipynb_checkpoints/
+*.egg-info/
+
+# ---- pip / 构建临时目录 ----
+.tmp/
+.shim/
+.mpl/
+build/
+dist/
+
+# ---- 视频素材（体积大，单独存放）----
+旷场视频/
+*.mp4
+*.avi
+*.mov
+*.mkv
+
+# ---- 分析中间产物 ----
+analysis/output/
+analysis/probe/
+analysis/probe2/
+
+# ---- 系统与编辑器 ----
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
+.idea/
+
+# ---- 日志 ----
+*.log
+
+# ---- 环境与密钥 ----
+.env
+*.key
+*.pem

@@ -1,0 +1,758 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>实时小鼠位置与轨迹检测</title>
+<style>
+  :root {
+    --ink: #1b2530; --muted: #67727e; --line: #dce3ea;
+    --accent: #1f5588; --bg: #f5f7fa; --card: #fff;
+    --ok: #1e9e6a; --warn: #c0392b;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+    background: var(--bg); color: var(--ink); display: flex; flex-direction: column;
+  }
+  header {
+    display: flex; align-items: baseline; gap: 14px; padding: 14px 20px 10px;
+    border-bottom: 1px solid var(--line); background: var(--card);
+  }
+  header h1 { font-size: 17px; margin: 0; letter-spacing: .5px; }
+  header .sub { font-size: 12px; color: var(--muted); }
+  main {
+    flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 380px;
+    gap: 14px; padding: 14px 20px 18px; min-height: 0;
+  }
+  .stage { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .video-wrap {
+    position: relative; flex: 1; min-height: 0; background: #0d1117;
+    border-radius: 10px; overflow: hidden; box-shadow: 0 2px 14px rgba(15,33,56,.12);
+  }
+  video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  canvas#overlay { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; }
+  .hint {
+    position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: 10px; color: #b9c6d4; font-size: 14px; text-align: center; padding: 20px;
+  }
+  .hint b { color: #eef4fa; font-size: 16px; }
+  .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 10px 2px 0; font-size: 13px; }
+  button {
+    font: inherit; font-size: 13px; padding: 7px 14px; border-radius: 7px;
+    border: 1px solid var(--line); background: #fff; color: var(--ink); cursor: pointer; transition: .15s;
+  }
+  button:hover { border-color: #b9c9d8; background: #f7fafd; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover { background: #1a4a77; }
+  button.danger { color: var(--warn); border-color: #f0ccc7; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  .panel { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow: auto; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .card h2 { font-size: 13px; margin: 0 0 8px; color: var(--accent); letter-spacing: .5px; }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; }
+  .stat { background: #f7f9fc; border-radius: 8px; padding: 7px 10px; }
+  .stat .k { font-size: 11px; color: var(--muted); }
+  .stat .v { font-size: 17px; font-weight: 600; margin-top: 1px; font-variant-numeric: tabular-nums; }
+  .stat .v small { font-size: 11px; font-weight: 400; color: var(--muted); margin-left: 2px; }
+  canvas#traj { width: 100%; aspect-ratio: 1; display: block; border-radius: 8px; background: #fff; }
+  .field { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; margin: 6px 0; }
+  .field label { color: var(--muted); }
+  .field output { font-variant-numeric: tabular-nums; color: var(--ink); }
+  input[type=range] { width: 150px; accent-color: var(--accent); }
+  input[type=number] {
+    width: 80px; font: inherit; font-size: 12px; padding: 4px 6px;
+    border: 1px solid var(--line); border-radius: 6px;
+  }
+  select { font: inherit; font-size: 12px; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--line); }
+  .badge { font-size: 12px; padding: 3px 9px; border-radius: 99px; background: #eef2f6; color: var(--muted); }
+  .badge.live { background: #e6f6ee; color: var(--ok); }
+  .badge.err { background: #fdecea; color: var(--warn); }
+  .note { font-size: 11.5px; color: var(--muted); line-height: 1.55; margin-top: 6px; }
+  @media (max-width: 980px) {
+    main { grid-template-columns: 1fr; }
+    .panel { overflow: visible; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>实时小鼠位置与轨迹检测</h1>
+  <span class="sub">浏览器内逐帧识别 · 无需服务器 · 轨迹自动累积</span>
+  <span id="badge" class="badge">未开始</span>
+</header>
+
+<main>
+  <section class="stage">
+    <div class="video-wrap">
+      <video id="video" playsinline muted></video>
+      <canvas id="overlay"></canvas>
+      <div id="hint" class="hint">
+        <b>摄像头未启动</b>
+        <div>点击下方「启动摄像头」，或选择一个视频文件回放分析</div>
+      </div>
+    </div>
+    <div class="bar">
+      <button id="btnCam" class="primary">启动摄像头</button>
+      <button id="btnStop" disabled>停止</button>
+      <label class="row" style="font-size:12px;color:var(--muted)">
+        或用视频文件
+        <input id="file" type="file" accept="video/*" style="font-size:12px;max-width:190px" />
+      </label>
+      <span style="flex:1"></span>
+      <span id="status" style="font-size:12px;color:var(--muted)"></span>
+    </div>
+  </section>
+
+  <aside class="panel">
+    <div class="card">
+      <h2>轨迹（过去全程）</h2>
+      <canvas id="traj"></canvas>
+      <div class="note">场地归一化坐标；绿点起点，红点当前位置，蓝色虚线为中央区（中央 50% 边长）。</div>
+    </div>
+
+    <div class="card">
+      <h2>实时指标</h2>
+      <div class="stats">
+        <div class="stat"><div class="k">已记录时间</div><div class="v" id="stTime">0.0 <small>s</small></div></div>
+        <div class="stat"><div class="k">累计路程</div><div class="v" id="stDist">0.00 <small>m</small></div></div>
+        <div class="stat"><div class="k">当前速度</div><div class="v" id="stSpeed">0.0 <small>cm/s</small></div></div>
+        <div class="stat"><div class="k">中央区停留</div><div class="v" id="stCenter">0.0 <small>%</small></div></div>
+        <div class="stat"><div class="k">识别帧率</div><div class="v" id="stFps">– <small>fps</small></div></div>
+        <div class="stat"><div class="k">轨迹点</div><div class="v" id="stPts">0</div></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>参数</h2>
+      <div class="field">
+        <label>亮度阈值</label>
+        <span><input id="thr" type="range" min="20" max="160" value="85" /><output id="thrOut">85</output></span>
+      </div>
+      <div class="field">
+        <label>最小面积（像素）</label>
+        <span><input id="minArea" type="range" min="5" max="200" value="30" /><output id="minAreaOut">30</output></span>
+      </div>
+      <div class="field">
+        <label>尾迹长度</label>
+        <span><input id="trailSec" type="range" min="1" max="15" value="4" /><output id="trailOut">4 s</output></span>
+      </div>
+      <div class="field">
+        <label>场地宽度（cm）</label>
+        <input id="fieldCm" type="number" min="5" max="200" step="1" value="40" />
+      </div>
+      <div class="field">
+        <label>目标颜色</label>
+        <select id="polarity">
+          <option value="dark" selected>深色目标（黑鼠）</option>
+          <option value="light">浅色目标（白鼠）</option>
+        </select>
+      </div>
+      <div class="note">在画面上按住拖动可框选场地范围（归一化与中央区都按它算）；不框选则整个画面视为场地。</div>
+    </div>
+
+    <div class="card">
+      <h2>操作</h2>
+      <div class="row">
+        <button id="btnReset">重置轨迹</button>
+        <button id="btnCsv">导出轨迹 CSV</button>
+        <button id="btnPng">导出轨迹 PNG</button>
+        <button id="btnArena" class="danger">清除场地框</button>
+      </div>
+      <div class="note">CSV 列：time_s, x_norm, y_norm, x_px, y_px, speed_cm_s, detected</div>
+    </div>
+  </aside>
+</main>
+
+<script>
+'use strict';
+
+/* =====================================================================
+ * 一、纯算法（不依赖 DOM，可在 Node 中单测）
+ * ===================================================================*/
+
+/** 亮度阈值 → 二值掩膜。亮度取 max(R,G,B)，等价于 HSV 的 V。 */
+function buildMask(data, w, h, thr, polarity) {
+  const n = w * h;
+  const mask = new Uint8Array(n);
+  const dark = polarity !== 'light';
+  for (let i = 0, p = 0; i < n; i++, p += 4) {
+    const v = Math.max(data[p], data[p + 1], data[p + 2]);
+    mask[i] = dark ? (v < thr ? 1 : 0) : (v > thr ? 1 : 0);
+  }
+  return mask;
+}
+
+/** 3×3 腐蚀（分离式：先横后纵）。 */
+function erode3(src, dst, w, h, tmp) {
+  for (let y = 0; y < h; y++) {
+    const r = y * w;
+    tmp[r] = src[r] & src[r + 1];
+    for (let x = 1; x < w - 1; x++) tmp[r + x] = src[r + x - 1] & src[r + x] & src[r + x + 1];
+    tmp[r + w - 1] = src[r + w - 2] & src[r + w - 1];
+  }
+  for (let x = 0; x < w; x++) {
+    dst[x] = tmp[x] & tmp[w + x];
+    for (let y = 1; y < h - 1; y++) dst[y * w + x] = tmp[(y - 1) * w + x] & tmp[y * w + x] & tmp[(y + 1) * w + x];
+    dst[(h - 1) * w + x] = tmp[(h - 2) * w + x] & tmp[(h - 1) * w + x];
+  }
+}
+
+/** 3×3 膨胀（分离式）。 */
+function dilate3(src, dst, w, h, tmp) {
+  for (let y = 0; y < h; y++) {
+    const r = y * w;
+    tmp[r] = src[r] | src[r + 1];
+    for (let x = 1; x < w - 1; x++) tmp[r + x] = src[r + x - 1] | src[r + x] | src[r + x + 1];
+    tmp[r + w - 1] = src[r + w - 2] | src[r + w - 1];
+  }
+  for (let x = 0; x < w; x++) {
+    dst[x] = tmp[x] | tmp[w + x];
+    for (let y = 1; y < h - 1; y++) dst[y * w + x] = tmp[(y - 1) * w + x] | tmp[y * w + x] | tmp[(y + 1) * w + x];
+    dst[(h - 1) * w + x] = tmp[(h - 2) * w + x] | tmp[(h - 1) * w + x];
+  }
+}
+
+/** 开运算 + 闭运算：去掉小噪点、补上小孔。 */
+function cleanMask(mask, w, h) {
+  const n = w * h;
+  const a = new Uint8Array(n), b = new Uint8Array(n), t = new Uint8Array(n);
+  erode3(mask, a, w, h, t);
+  dilate3(a, b, w, h, t);
+  dilate3(b, a, w, h, t);
+  erode3(a, b, w, h, t);
+  return b;
+}
+
+/** 把场地框以外的像素清零（框选场地后限定检测区域）。 */
+function maskArena(mask, w, h, arena) {
+  if (!arena) return mask;
+  const x0 = Math.max(0, Math.floor(arena.x0 * w)), x1 = Math.min(w, Math.ceil(arena.x1 * w));
+  const y0 = Math.max(0, Math.floor(arena.y0 * h)), y1 = Math.min(h, Math.ceil(arena.y1 * h));
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    if (y < y0 || y >= y1) { mask.fill(0, row, row + w); continue; }
+    if (x0 > 0) mask.fill(0, row, row + x0);
+    if (x1 < w) mask.fill(0, row + x1, row + w);
+  }
+  return mask;
+}
+
+/** 8 邻域连通域，返回面积在 [minArea, maxArea] 内的团块及其外接框/质心。 */
+function labelBlobs(mask, w, h, minArea, maxArea) {
+  const n = w * h;
+  const seen = new Uint8Array(n);
+  const stack = new Int32Array(n);
+  const blobs = [];
+  for (let i = 0; i < n; i++) {
+    if (!mask[i] || seen[i]) continue;
+    let sp = 0;
+    stack[sp++] = i; seen[i] = 1;
+    let area = 0, sx = 0, sy = 0, minX = w, minY = h, maxX = 0, maxY = 0;
+    while (sp > 0) {
+      const p = stack[--sp];
+      const x = p % w, y = (p - x) / w;
+      area++; sx += x; sy += y;
+      if (x < minX) minX = x; if (x > maxX) maxX = x;
+      if (y < minY) minY = y; if (y > maxY) maxY = y;
+      for (let dy = -1; dy <= 1; dy++) {
+        const ny = y + dy; if (ny < 0 || ny >= h) continue;
+        const row = ny * w;
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx; if (nx < 0 || nx >= w) continue;
+          const q = row + nx;
+          if (mask[q] && !seen[q]) { seen[q] = 1; stack[sp++] = q; }
+        }
+      }
+    }
+    if (area >= minArea && area <= maxArea) {
+      blobs.push({ area, cx: sx / area, cy: sy / area, x: minX, y: minY,
+                   w: maxX - minX + 1, h: maxY - minY + 1 });
+    }
+  }
+  return blobs;
+}
+
+/** 选目标：有预测点时取门限内最近者，否则取面积最大者。 */
+function pickBlob(blobs, pred, gate) {
+  if (!blobs.length) return null;
+  if (!pred) {
+    let best = blobs[0];
+    for (const b of blobs) if (b.area > best.area) best = b;
+    return best;
+  }
+  let best = null, bestD = Infinity;
+  for (const b of blobs) {
+    const d = Math.hypot(b.cx - pred.x, b.cy - pred.y);
+    if (d <= gate && d < bestD) { bestD = d; best = b; }
+  }
+  return best;
+}
+
+/** 轨迹：归一化坐标、累计路程、中央区占比、速度。 */
+class Trail {
+  constructor(deadCm = 0.4) {
+    this.points = [];
+    this.distCm = 0;
+    this.deadCm = deadCm;
+  }
+  reset() { this.points = []; this.distCm = 0; }
+  add(t, x, y, cmPerUnit) {
+    const prev = this.points[this.points.length - 1];
+    if (prev) {
+      const d = Math.hypot(x - prev.x, y - prev.y) * cmPerUnit;
+      if (d < this.deadCm) { prev.t = t; prev.x = x; prev.y = y; return; }
+      this.distCm += d;
+    }
+    this.points.push({ t, x, y });
+  }
+  speed(windowS = 1.0) {
+    const pts = this.points;
+    if (pts.length < 2) return 0;
+    const tEnd = pts[pts.length - 1].t;
+    let i = pts.length - 1;
+    while (i > 0 && tEnd - pts[i].t < windowS) i--;
+    let d = 0;
+    for (let k = i + 1; k < pts.length; k++) d += Math.hypot(pts[k].x - pts[k - 1].x, pts[k].y - pts[k - 1].y);
+    const dt = tEnd - pts[i].t;
+    return dt > 1e-3 ? d / dt : 0;
+  }
+  centerPct() {
+    const pts = this.points;
+    if (!pts.length) return 0;
+    let c = 0;
+    for (const p of pts) if (p.x > 0.25 && p.x < 0.75 && p.y > 0.25 && p.y < 0.75) c++;
+    return 100 * c / pts.length;
+  }
+  toCsv(cmPerUnit, arena, vw, vh) {
+    const a = arena || { x0: 0, y0: 0, x1: 1, y1: 1 };
+    const rows = ['time_s,x_norm,y_norm,x_px,y_px,speed_cm_s,detected'];
+    for (let i = 0; i < this.points.length; i++) {
+      const p = this.points[i], q = this.points[i - 1];
+      const dt = q ? p.t - q.t : 0;
+      const v = q && dt > 0 ? Math.hypot(p.x - q.x, p.y - q.y) * cmPerUnit / dt : 0;
+      const px = (a.x0 + p.x * (a.x1 - a.x0)) * vw;
+      const py = (a.y0 + p.y * (a.y1 - a.y0)) * vh;
+      rows.push([p.t.toFixed(3), p.x.toFixed(5), p.y.toFixed(5),
+                 px.toFixed(1), py.toFixed(1), v.toFixed(2), 1].join(','));
+    }
+    return rows.join('\n');
+  }
+}
+
+/* =====================================================================
+ * 二、界面与实时循环
+ * ===================================================================*/
+function main() {
+  const $ = (id) => document.getElementById(id);
+  const video = $('video');
+  const overlay = $('overlay');
+  const octx = overlay.getContext('2d');
+  const hint = $('hint');
+  const badge = $('badge');
+  const statusEl = $('status');
+  const trajCanvas = $('traj');
+
+  const WORK_W = 320;
+  let WORK_H = 180;
+  const work = document.createElement('canvas');
+  const wctx = work.getContext('2d', { willReadFrequently: true });
+
+  let running = false, rafId = 0;
+  let stream = null, objectUrl = null;
+  let pred = null, misses = 0, smoothed = null;
+  let arena = null;
+  let dragStart = null, dragCur = null;
+  let trail = new Trail();
+  let frameStamps = [];
+  let lastUi = 0;
+  let t0 = null;
+  let tStartPerf = 0;
+
+  // 轨迹面板：内容画进离屏缓冲，主画布每帧只做一次拷贝 + 端点
+  const panelBuf = document.createElement('canvas');
+  const pctx = panelBuf.getContext('2d');
+  const tctx = trajCanvas.getContext('2d');
+  let panelCss = 360;
+  let dpr = Math.min(2, window.devicePixelRatio || 1);
+
+  /* ---------------- 尺寸 ---------------- */
+  function resize() {
+    const rect = overlay.getBoundingClientRect();
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    overlay.width = Math.max(2, Math.round(rect.width * dpr));
+    overlay.height = Math.max(2, Math.round(rect.height * dpr));
+
+    const css = Math.max(240, Math.min(520, Math.round(trajCanvas.getBoundingClientRect().width || 360)));
+    panelCss = css;
+    trajCanvas.width = Math.round(css * dpr);
+    trajCanvas.height = Math.round(css * dpr);
+    panelBuf.width = trajCanvas.width;
+    panelBuf.height = trajCanvas.height;
+    rebuildPanel();
+  }
+  window.addEventListener('resize', () => { resize(); drawOverlay(); });
+
+  function badgeSet(text, cls) {
+    badge.textContent = text;
+    badge.className = 'badge' + (cls ? ' ' + cls : '');
+  }
+
+  /* ---------------- 视频源 ---------------- */
+  async function startCamera() {
+    stopLoop();
+    video.onended = null;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false
+      });
+      video.srcObject = stream;
+      video.loop = true;
+      await video.play();
+      onReady('摄像头');
+    } catch (e) {
+      badgeSet('摄像头不可用', 'err');
+      statusEl.textContent = '无法访问摄像头：' + (e && e.message ? e.message : e) +
+        '（需在 localhost 或 https 下打开）';
+    }
+  }
+
+  function onReady(label) {
+    hint.style.display = 'none';
+    running = true;
+    trail.reset();
+    pred = null; misses = 0; smoothed = null;
+    frameStamps = []; t0 = null; lastUi = 0;
+    tStartPerf = performance.now();
+    rebuildPanel();
+    badgeSet(label + ' · 识别中', 'live');
+    $('btnStop').disabled = false;
+    statusEl.textContent = '画面 ' + video.videoWidth + '×' + video.videoHeight;
+    resize();
+    rafId = requestAnimationFrame(loop);
+  }
+
+  function stopLoop() {
+    running = false;
+    if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+    if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+    if (objectUrl) { URL.revokeObjectURL(objectUrl); objectUrl = null; }
+  }
+
+  $('btnCam').onclick = startCamera;
+  $('btnStop').onclick = () => {
+    stopLoop();
+    video.pause();
+    badgeSet('已停止');
+    $('btnStop').disabled = true;
+    $('btnCam').textContent = '启动摄像头';
+  };
+  $('file').onchange = (ev) => {
+    const f = ev.target.files && ev.target.files[0];
+    if (!f) return;
+    stopLoop();
+    video.srcObject = null;
+    objectUrl = URL.createObjectURL(f);
+    video.src = objectUrl;
+    video.loop = false;
+    video.onended = () => { stopLoop(); badgeSet('视频结束'); $('btnStop').disabled = true; };
+    video.play().then(() => onReady('视频文件')).catch(err => {
+      badgeSet('视频无法播放', 'err');
+      statusEl.textContent = String(err);
+    });
+  };
+
+  /* ---------------- 参数控件 ---------------- */
+  const thr = $('thr'), thrOut = $('thrOut');
+  const minArea = $('minArea'), minAreaOut = $('minAreaOut');
+  const trailSec = $('trailSec'), trailOut = $('trailOut');
+  const fieldCm = $('fieldCm');
+  const polarity = $('polarity');
+  thr.oninput = () => { thrOut.textContent = thr.value; };
+  minArea.oninput = () => { minAreaOut.textContent = minArea.value; };
+  trailSec.oninput = () => { trailOut.textContent = trailSec.value + ' s'; };
+
+  $('btnReset').onclick = () => { trail.reset(); pred = null; smoothed = null; rebuildPanel(); updateUi(); };
+  $('btnArena').onclick = () => { arena = null; drawOverlay(); rebuildPanel(); };
+  $('btnPng').onclick = () => {
+    const a = document.createElement('a');
+    a.download = 'trajectory.png';
+    a.href = trajCanvas.toDataURL('image/png');
+    a.click();
+  };
+  $('btnCsv').onclick = () => {
+    const csv = trail.toCsv(Math.max(1, +fieldCm.value || 40), arena, video.videoWidth || 0, video.videoHeight || 0);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.download = 'trajectory.csv';
+    a.href = URL.createObjectURL(blob);
+    a.click();
+  };
+
+  /* ---------------- 场地框选 ---------------- */
+  /** 视频在容器内按 contain 显示的实际矩形（CSS px），与叠加层映射保持一致。 */
+  function videoRect() {
+    const r = overlay.getBoundingClientRect();
+    const vw = video.videoWidth || 16, vh = video.videoHeight || 9;
+    const scale = Math.min(r.width / vw, r.height / vh);
+    const dw = vw * scale, dh = vh * scale;
+    return { r, dw, dh, ox: (r.width - dw) / 2, oy: (r.height - dh) / 2 };
+  }
+
+  function pointOf(ev) {
+    const { r, dw, dh, ox, oy } = videoRect();
+    const clamp = (v) => Math.max(0, Math.min(1, v));
+    return { x: clamp((ev.clientX - r.left - ox) / dw), y: clamp((ev.clientY - r.top - oy) / dh) };
+  }
+  overlay.addEventListener('pointerdown', (ev) => {
+    if (!running) return;
+    dragStart = pointOf(ev); dragCur = dragStart;
+    try { overlay.setPointerCapture(ev.pointerId); } catch (e) {}
+  });
+  overlay.addEventListener('pointermove', (ev) => {
+    if (!dragStart) return;
+    dragCur = pointOf(ev);
+    drawOverlay();
+  });
+  overlay.addEventListener('pointerup', () => {
+    if (dragStart && dragCur) {
+      const x0 = Math.min(dragStart.x, dragCur.x), x1 = Math.max(dragStart.x, dragCur.x);
+      const y0 = Math.min(dragStart.y, dragCur.y), y1 = Math.max(dragStart.y, dragCur.y);
+      if (x1 - x0 > 0.05 && y1 - y0 > 0.05) { arena = { x0, y0, x1, y1 }; rebuildPanel(); }
+    }
+    dragStart = dragCur = null;
+    drawOverlay();
+  });
+
+  function toNorm(px, py) {
+    const W = video.videoWidth || 1, H = video.videoHeight || 1;
+    const a = arena || { x0: 0, y0: 0, x1: 1, y1: 1 };
+    return { x: (px / W - a.x0) / (a.x1 - a.x0), y: (py / H - a.y0) / (a.y1 - a.y0) };
+  }
+
+  /* ---------------- 主循环 ---------------- */
+  function loop() {
+    if (!running) return;
+    rafId = requestAnimationFrame(loop);
+    if (video.readyState < 2) return;
+
+    const vw = video.videoWidth, vh = video.videoHeight;
+    if (!vw || !vh) return;
+    if (t0 === null) t0 = video.currentTime;
+    // 摄像头流用墙钟时间，文件回放用媒体时间（支持暂停/拖动）
+    const tNow = stream
+      ? (performance.now() - tStartPerf) / 1000
+      : Math.max(0, video.currentTime - t0);
+
+    WORK_H = Math.max(2, Math.round(WORK_W * vh / vw));
+    if (work.width !== WORK_W || work.height !== WORK_H) {
+      work.width = WORK_W; work.height = WORK_H;
+      smoothed = null;
+    }
+
+    wctx.drawImage(video, 0, 0, WORK_W, WORK_H);
+    const img = wctx.getImageData(0, 0, WORK_W, WORK_H);
+
+    let mask = buildMask(img.data, WORK_W, WORK_H, +thr.value, polarity.value);
+    mask = maskArena(mask, WORK_W, WORK_H, arena);
+    mask = cleanMask(mask, WORK_W, WORK_H);
+    const blobs = labelBlobs(mask, WORK_W, WORK_H, +minArea.value, Math.round(WORK_W * WORK_H * 0.25));
+
+    const gate = Math.max(18, WORK_W * 0.12);
+    const blob = pickBlob(blobs, pred, gate);
+
+    if (blob) {
+      misses = 0;
+      smoothed = smoothed
+        ? { x: smoothed.x * 0.55 + blob.cx * 0.45, y: smoothed.y * 0.55 + blob.cy * 0.45 }
+        : { x: blob.cx, y: blob.cy };
+      pred = { x: blob.cx, y: blob.cy };
+      const px = smoothed.x / WORK_W * vw;
+      const py = smoothed.y / WORK_H * vh;
+      const n = toNorm(px, py);
+      trail.add(tNow, n.x, n.y, Math.max(1, +fieldCm.value || 40));
+      appendPanel();
+    } else {
+      misses++;
+      if (misses > 12) { pred = null; smoothed = null; }
+    }
+
+    frameStamps.push(performance.now());
+    if (frameStamps.length > 30) frameStamps.shift();
+
+    drawOverlay(blob);
+    if (performance.now() - lastUi > 120) { updateUi(); lastUi = performance.now(); }
+  }
+
+  /* ---------------- 叠加层 ---------------- */
+  function drawOverlay(blob) {
+    const W = overlay.width, H = overlay.height;
+    if (!W || !H) return;
+    octx.setTransform(1, 0, 0, 1, 0, 0);
+    octx.clearRect(0, 0, W, H);
+
+    const { r: rect, dw, dh, ox, oy } = videoRect();
+    const k = W / rect.width;
+
+    octx.save();
+    octx.scale(k, k);
+    octx.translate(ox, oy);
+
+    if (arena) {
+      octx.strokeStyle = 'rgba(120,200,255,.95)';
+      octx.setLineDash([6, 4]);
+      octx.lineWidth = 1.5;
+      octx.strokeRect(arena.x0 * dw, arena.y0 * dh, (arena.x1 - arena.x0) * dw, (arena.y1 - arena.y0) * dh);
+      octx.setLineDash([]);
+    }
+
+    const pts = trail.points;
+    if (pts.length > 1) {
+      const tEnd = pts[pts.length - 1].t, win = +trailSec.value;
+      octx.strokeStyle = 'rgba(0,210,255,.9)';
+      octx.lineWidth = 2.2;
+      octx.lineJoin = octx.lineCap = 'round';
+      octx.beginPath();
+      let started = false;
+      for (let i = pts.length - 1; i >= 0; i--) {
+        if (tEnd - pts[i].t > win) break;
+        const px = pts[i].x * dw, py = pts[i].y * dh;
+        if (!started) { octx.moveTo(px, py); started = true; } else octx.lineTo(px, py);
+      }
+      octx.stroke();
+    }
+
+    if (blob && smoothed) {
+      const bx = blob.x / WORK_W * dw, by = blob.y / WORK_H * dh;
+      const bw = blob.w / WORK_W * dw, bh = blob.h / WORK_H * dh;
+      const pad = Math.max(4, dw * 0.012);
+      octx.strokeStyle = '#39e07a';
+      octx.lineWidth = 3;
+      octx.strokeRect(bx - pad, by - pad, bw + 2 * pad, bh + 2 * pad);
+      const cx = smoothed.x / WORK_W * dw, cy = smoothed.y / WORK_H * dh;
+      octx.fillStyle = '#ffe14d';
+      octx.beginPath();
+      octx.arc(cx, cy, Math.max(4, dw * 0.008), 0, Math.PI * 2);
+      octx.fill();
+    }
+
+    if (dragStart && dragCur) {
+      octx.strokeStyle = 'rgba(255,225,77,.95)';
+      octx.setLineDash([5, 4]);
+      octx.lineWidth = 1.5;
+      octx.strokeRect(Math.min(dragStart.x, dragCur.x) * dw, Math.min(dragStart.y, dragCur.y) * dh,
+                      Math.abs(dragCur.x - dragStart.x) * dw, Math.abs(dragCur.y - dragStart.y) * dh);
+      octx.setLineDash([]);
+    }
+    octx.restore();
+
+    const fs = Math.max(11, Math.round(W / 90));
+    octx.font = fs + 'px "Microsoft YaHei", sans-serif';
+    octx.fillStyle = blob ? 'rgba(57,224,122,.95)' : 'rgba(255,120,120,.95)';
+    octx.fillText(blob ? '● 已锁定目标' : '○ 未检测到目标', 12 * k, 22 * k);
+  }
+
+  /* ---------------- 轨迹面板 ---------------- */
+  function panelGeom() {
+    const s = trajCanvas.width;
+    const pad = Math.round(18 * dpr);
+    return { s, pad, w: s - 2 * pad };
+  }
+
+  /** 把网格、场地框、全程路径重画进离屏缓冲，再拷贝到主画布。 */
+  function rebuildPanel() {
+    const { s, pad, w } = panelGeom();
+    pctx.setTransform(1, 0, 0, 1, 0, 0);
+    pctx.fillStyle = '#ffffff';
+    pctx.fillRect(0, 0, s, s);
+
+    pctx.strokeStyle = '#e8eef4';
+    pctx.lineWidth = 1;
+    for (let i = 0; i <= 4; i++) {
+      const p = pad + w * i / 4;
+      pctx.beginPath(); pctx.moveTo(p, pad); pctx.lineTo(p, pad + w); pctx.stroke();
+      pctx.beginPath(); pctx.moveTo(pad, p); pctx.lineTo(pad + w, p); pctx.stroke();
+    }
+    pctx.setLineDash([4 * dpr, 3 * dpr]);
+    pctx.strokeStyle = '#8fc4ea';
+    pctx.strokeRect(pad + w * 0.25, pad + w * 0.25, w * 0.5, w * 0.5);
+    pctx.setLineDash([]);
+    pctx.strokeStyle = '#24313f';
+    pctx.lineWidth = 2 * dpr;
+    pctx.strokeRect(pad, pad, w, w);
+
+    const pts = trail.points;
+    if (pts.length > 1) {
+      pctx.strokeStyle = 'rgba(31,85,136,.8)';
+      pctx.lineWidth = 1.4 * dpr;
+      pctx.lineJoin = pctx.lineCap = 'round';
+      pctx.beginPath();
+      pctx.moveTo(pad + pts[0].x * w, pad + pts[0].y * w);
+      for (let i = 1; i < pts.length; i++) pctx.lineTo(pad + pts[i].x * w, pad + pts[i].y * w);
+      pctx.stroke();
+    }
+    paintPanel();
+  }
+
+  /** 新点：只把最后一段追加到缓冲（全程路径不必每帧重画）。 */
+  function appendPanel() {
+    const { pad, w } = panelGeom();
+    const pts = trail.points;
+    if (pts.length < 2) { paintPanel(); return; }
+    const a = pts[pts.length - 2], b = pts[pts.length - 1];
+    pctx.strokeStyle = 'rgba(31,85,136,.8)';
+    pctx.lineWidth = 1.4 * dpr;
+    pctx.lineJoin = pctx.lineCap = 'round';
+    pctx.beginPath();
+    pctx.moveTo(pad + a.x * w, pad + a.y * w);
+    pctx.lineTo(pad + b.x * w, pad + b.y * w);
+    pctx.stroke();
+    paintPanel();
+  }
+
+  /** 主画布 = 缓冲 + 起点/当前点。 */
+  function paintPanel() {
+    const { s, pad, w } = panelGeom();
+    const ctx = tctx;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, s, s);
+    ctx.drawImage(panelBuf, 0, 0);
+    const pts = trail.points;
+    if (!pts.length) return;
+    const p0 = pts[0], pn = pts[pts.length - 1];
+    ctx.fillStyle = '#2ecc71';
+    ctx.beginPath(); ctx.arc(pad + p0.x * w, pad + p0.y * w, 4 * dpr, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#e74c3c';
+    ctx.beginPath(); ctx.arc(pad + pn.x * w, pad + pn.y * w, 4.5 * dpr, 0, Math.PI * 2); ctx.fill();
+  }
+
+  /* ---------------- 指标 ---------------- */
+  function updateUi() {
+    const cm = Math.max(1, +fieldCm.value || 40);
+    const pts = trail.points;
+    const n = pts.length;
+    $('stTime').innerHTML = (n ? pts[n - 1].t.toFixed(1) : '0.0') + ' <small>s</small>';
+    $('stDist').innerHTML = (trail.distCm / 100).toFixed(2) + ' <small>m</small>';
+    $('stSpeed').innerHTML = (trail.speed(1.0) * cm).toFixed(1) + ' <small>cm/s</small>';
+    $('stCenter').innerHTML = trail.centerPct().toFixed(1) + ' <small>%</small>';
+    $('stPts').textContent = n;
+    if (frameStamps.length > 2) {
+      const dt = (frameStamps[frameStamps.length - 1] - frameStamps[0]) / (frameStamps.length - 1);
+      $('stFps').innerHTML = (1000 / dt).toFixed(0) + ' <small>fps</small>';
+    }
+  }
+
+  resize();
+  rebuildPanel();
+  updateUi();
+}
+
+if (typeof document !== 'undefined' && document.getElementById) {
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', main);
+  else main();
+}
+</script>
+</body>
+</html>
